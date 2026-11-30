@@ -284,8 +284,10 @@ def run_test(problem):
 def main():
     problems = config_problems()
     if problems:
+        # 아직 설정 전(템플릿을 막 복사한 상태)이므로 실패가 아니라 안내만 하고 끝냅니다.
+        # 5분마다 도는 워크플로가 빨간 X 로 쌓이거나 실패 메일을 보내지 않게 하기 위함입니다.
         print_setup_help(problems)
-        return 1
+        return 0
 
     problem = bot_ready()
     if "--test" in sys.argv:
