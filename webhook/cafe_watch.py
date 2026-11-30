@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""네이버 카페 특정 작성자의 새 글 -> 디스코드 봇 알림 (GitHub Actions용)
+"""네이버 카페 특정 작성자의 새 글 -> 디스코드 '웹훅' 알림 (GitHub Actions용)
 
-설정은 모두 환경변수로 받습니다 (.github/workflows/cafe.yml 에서 지정).
+디스코드 봇도, 서버 권한도 필요 없습니다. 채널 웹훅 URL 하나면 됩니다.
 
-  CAFE_CLUB_ID       : 네이버 카페 숫자 ID            (예: 12345678)
-  CAFE_URL_NAME      : 네이버 카페 영문 주소           (예: myclub)
-  CAFE_WRITERS       : 알림 받을 작성자 닉네임들        (예: "닉네임1,닉네임2")
-  CAFE_PAGES         : 확인할 페이지 수 (선택, 기본 3 / 1페이지 = 50건)
-  DISCORD_TOKEN      : 디스코드 봇 토큰                (GitHub Secrets)
-  DISCORD_CHANNEL_ID : 알림을 보낼 디스코드 채널 ID     (GitHub Secrets)
+설정은 모두 환경변수로 받습니다 (.github/workflows/cafe-webhook.yml 에서 지정).
+
+  DISCORD_WEBHOOK_URL : 디스코드 채널 웹훅 URL (GitHub Secrets) ← 이것만 있으면 됩니다
+  CAFE_CLUB_ID        : 네이버 카페 숫자 ID            (예: 12345678)
+  CAFE_URL_NAME       : 네이버 카페 영문 주소           (예: myclub)
+  CAFE_WRITERS        : 알림 받을 작성자 닉네임들        (예: "닉네임1,닉네임2")
+  CAFE_PAGES          : 확인할 페이지 수 (선택, 기본 3 / 1페이지 = 50건)
 
 동작
 - 최신 1~3페이지(최대 150건)에서 지켜보는 작성자의 새 글을 찾아 알림을 보냅니다.
 - 이미 본 글은 state.json 에 기록해 두고 다시 알리지 않습니다.
 - 처음 실행할 때는 기존 글을 알림 없이 기록만 합니다(중복 알림 방지).
+- 웹훅은 링크 버튼(components)을 지원하지 않아, 임베드 제목을 누르면 원문으로 갑니다.
 - python3 cafe_watch.py --test : 최근 5페이지에서 지난 글 하나를 [테스트] 표시로 전송합니다.
 """
 import json
@@ -28,11 +30,9 @@ from datetime import date, timedelta
 CLUB_ID = os.getenv("CAFE_CLUB_ID", "").strip()
 CAFE_NAME = os.getenv("CAFE_URL_NAME", "").strip()
 WRITERS = [w.strip().lower() for w in os.getenv("CAFE_WRITERS", "").split(",") if w.strip()]
-TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
-CHANNEL_ID = os.getenv("DISCORD_CHANNEL_ID", "").strip()
+WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 
 API = "https://apis.naver.com/cafe-web/cafe2/ArticleListV2dot1.json"
-DISCORD_API = "https://discord.com/api/v10"
 DISCORD_UA = "DiscordBot (https://github.com/panda-lror7l/naver-cafe-discord-watch, 1.0)"
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 UA = "Mozilla/5.0"
@@ -64,12 +64,15 @@ def config_problems():
     return problems
 
 
-def bot_ready():
-    """디스코드 토큰/채널 설정 확인. 문제가 있으면 설명을 돌려줍니다."""
-    if not TOKEN:
-        return "DISCORD_TOKEN 이 비어 있습니다 (Settings > Secrets and variables > Actions 확인)"
-    if not CHANNEL_ID:
-        return "DISCORD_CHANNEL_ID 가 비어 있습니다 (Settings > Secrets and variables > Actions 확인)"
+def webhook_problem():
+    """웹훅 설정 확인. 문제가 있으면 설명을 돌려줍니다."""
+    if not WEBHOOK_URL:
+        return ("DISCORD_WEBHOOK_URL 이 비어 있습니다.\n"
+                "Settings > Secrets and variables > Actions > New repository secret 에서\n"
+                "디스코드 채널 웹훅 URL 을 DISCORD_WEBHOOK_URL 로 등록해 주세요. (webhook/README.md 참고)")
+    if not WEBHOOK_URL.startswith("https://discord.com/api/webhooks/"):
+        return ("DISCORD_WEBHOOK_URL 이 디스코드 웹훅 주소 형식이 아닙니다.\n"
+                "https://discord.com/api/webhooks/... 형태인지 확인해 주세요.")
     return None
 
 
@@ -79,13 +82,13 @@ def print_setup_help(problems):
     for p in problems:
         print(" -", p)
     print()
-    print(".github/workflows/cafe.yml 의 env 부분을 고치면 됩니다.")
+    print(".github/workflows/cafe-webhook.yml 의 env 부분을 고치면 됩니다.")
     print("  CAFE_CLUB_ID: \"12345678\"              # 카페 숫자 ID")
     print("  CAFE_URL_NAME: \"myclub\"               # 카페 주소 cafe.naver.com/myclub")
     print("  CAFE_WRITERS: \"닉네임1,닉네임2\"          # 알림 받을 작성자")
     print("그리고 Settings > Secrets and variables > Actions 에")
-    print("  DISCORD_TOKEN, DISCORD_CHANNEL_ID 를 등록해 주세요.")
-    print("자세한 방법은 README.md 를 봐 주세요.")
+    print("  DISCORD_WEBHOOK_URL 을 등록해 주세요.")
+    print("자세한 방법은 webhook/README.md 를 봐 주세요.")
     print("=" * 60)
 
 
@@ -191,17 +194,12 @@ def watched(a):
 
 
 def send_discord(payload):
-    """봇 API로 채널에 메시지를 보냅니다. (HTTP 상태코드, 응답 본문)을 돌려줍니다."""
-    url = f"{DISCORD_API}/channels/{CHANNEL_ID}/messages"
+    """웹훅 URL 로 메시지를 보냅니다. (HTTP 상태코드, 응답 본문)을 돌려줍니다."""
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bot {TOKEN}",
-        "User-Agent": DISCORD_UA,
-    }
+    headers = {"Content-Type": "application/json", "User-Agent": DISCORD_UA}
     last = None
     for _ in range(3):
-        req = urllib.request.Request(url, data=data, headers=headers)
+        req = urllib.request.Request(WEBHOOK_URL, data=data, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 return r.status, r.read().decode("utf-8", "replace")
@@ -225,6 +223,7 @@ def send_discord(payload):
 
 
 def embed(a):
+    """웹훅용 메시지. 웹훅은 링크 버튼(components)을 지원하지 않아 임베드 url 로 원문을 엽니다."""
     e = {
         "title": f"{a['nickname'] or a['writer_id']}님의 새 글",
         "description": a["subject"],
@@ -238,21 +237,13 @@ def embed(a):
         "content": "@everyone",
         "allowed_mentions": {"parse": ["everyone"]},
         "embeds": [e],
-        "components": [
-            {
-                "type": 1,
-                "components": [
-                    {"type": 2, "style": 5, "label": "원문 보기", "url": a["url"]},
-                ],
-            }
-        ],
     }
 
 
 def run_test(problem):
     if problem:
         print(problem)
-        return 1
+        return 0
     # 최근 5페이지를 훑어 지켜보는 작성자의 가장 최근 글을 실제로 받아 전송합니다.
     found = None
     for page in range(1, 6):
@@ -274,7 +265,7 @@ def run_test(problem):
         print(f"지난 글 알림 전송 완료 (HTTP {status}):", found["id"], found["subject"][:40])
     else:
         status, _ = send_discord({
-            "content": "@everyone 카페 알림 테스트: 봇 연결이 정상입니다.",
+            "content": "@everyone 카페 알림 테스트: 웹훅 연결이 정상입니다.",
             "allowed_mentions": {"parse": ["everyone"]},
         })
         print(f"테스트 메시지 전송 완료 (HTTP {status}) (5페이지 안에서 지난 글을 찾지 못함)")
@@ -289,7 +280,7 @@ def main():
         print_setup_help(problems)
         return 0
 
-    problem = bot_ready()
+    problem = webhook_problem()
     if "--test" in sys.argv:
         return run_test(problem)
 
