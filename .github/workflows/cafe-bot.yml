@@ -1,0 +1,66 @@
+name: cafe-bot
+
+# 봇 토큰 방식: DISCORD_TOKEN + DISCORD_CHANNEL_ID 를 등록하면 [ 링크 ↗ ] 버튼까지 붙습니다.
+# (README: bot/README.md)
+
+on:
+  schedule:
+    # 5분마다 확인합니다. (GitHub 무료 플랜은 실제 실행이 몇 분 늦을 수 있습니다)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "테스트 메시지만 보내기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # bot/state.json 을 저장소에 커밋하기 위해 필요
+
+concurrency:
+  group: cafe-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      # Settings > Secrets and variables > Actions 에 등록하는 값
+      DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+      DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+    steps:
+      - name: Skip notice
+        if: env.DISCORD_TOKEN == '' || env.DISCORD_CHANNEL_ID == ''
+        run: |
+          echo "DISCORD_TOKEN / DISCORD_CHANNEL_ID 시크릿이 없어 실행하지 않습니다."
+          echo "bot/README.md 를 보고 두 값을 등록해 주세요."
+
+      - uses: actions/checkout@v4
+        if: env.DISCORD_TOKEN != '' && env.DISCORD_CHANNEL_ID != ''
+
+      - name: Check cafe
+        if: env.DISCORD_TOKEN != '' && env.DISCORD_CHANNEL_ID != ''
+        env:
+          # ▼▼▼ 여기 세 줄만 고치면 됩니다 ▼▼▼
+          # 카페 숫자 ID: 카페 글 URL 의 clubid 값에서 확인할 수 있습니다. (README 참고)
+          CAFE_CLUB_ID: "여기에_카페_숫자_ID"
+          # 카페 영문 주소: https://cafe.naver.com/<여기>
+          CAFE_URL_NAME: "여기에_카페_영문주소"
+          # 알림 받을 작성자 닉네임 (쉼표로 여러 명)
+          CAFE_WRITERS: "작성자닉네임1,작성자닉네임2"
+          # 확인할 페이지 수 (선택, 기본 3 = 최신 150건)
+          CAFE_PAGES: "3"
+          # ▲▲▲ 여기까지 ▲▲▲
+        run: python3 bot/cafe_watch.py ${{ inputs.test && '--test' || '' }}
+
+      - name: Save state
+        if: env.DISCORD_TOKEN != '' && env.DISCORD_CHANNEL_ID != ''
+        run: |
+          if [ -n "$(git status --porcelain bot/state.json)" ]; then
+            git config user.name "cafe-bot"
+            git config user.email "cafe-bot@users.noreply.github.com"
+            git add bot/state.json
+            git commit -m "update bot state"
+            git push
+          fi
