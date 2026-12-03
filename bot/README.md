@@ -1,11 +1,12 @@
 # 봇 토큰 방식 — 링크 버튼까지
 
-디스코드 **봇 토큰**으로 보내는 방식입니다. 메시지에 **[ 링크 ↗ ] 버튼**이 붙습니다. (약 5분)
+디스코드 **봇 토큰**으로 보내는 방식입니다. 메시지에 **[ 원문 보기 ↗ ] 버튼**이 붙습니다. (약 5분)
 
 - 코드: `bot/cafe_watch.py`
 - 워크플로: `.github/workflows/cafe-bot.yml`
 - 등록할 Secret: `DISCORD_TOKEN`, `DISCORD_CHANNEL_ID` (**2개**)
-- 원문 이동: **[ 링크 ↗ ] 버튼** + 임베드 제목 클릭
+- 설정 파일: 저장소 맨 위의 **`config.json`** (카페·알림 설정은 전부 여기서)
+- 원문 이동: **[ 원문 보기 ↗ ] 버튼** + 임베드 제목 클릭
 
 > 봇 만들기가 번거롭다면 [웹훅 방식](../webhook/README.md)이 훨씬 간단합니다. (링크 버튼만 없습니다)
 
@@ -54,27 +55,26 @@
 
 ## 4. 어떤 카페의 누구를 지켜볼지 정하기
 
-`.github/workflows/cafe-bot.yml` 파일을 열어(연필 아이콘 → 수정) **env 부분의 세 줄**만 고칩니다.
+저장소 맨 위의 **`config.json`** 을 열어(연필 아이콘 → 수정) `cafe` 부분만 채웁니다.
 
-```yaml
-CAFE_CLUB_ID: "여기에_카페_숫자_ID"
-CAFE_URL_NAME: "여기에_카페_영문주소"
-CAFE_WRITERS: "작성자닉네임1,작성자닉네임2"
+```json
+"cafe": {
+  "club_id": "12345678",
+  "url_name": "mycafe",
+  "writers": ["홍길동"],
+  "pages": 3
+}
 ```
 
-예를 들어 카페 주소가 `https://cafe.naver.com/mycafe` 이고 `홍길동`님의 글만 받는다면:
+예를 들어 카페 주소가 `https://cafe.naver.com/mycafe` 이고 `홍길동`님의 글만 받는다면
+`club_id` 에 카페 숫자 ID, `url_name` 에 `mycafe`, `writers` 에 `"홍길동"` 을 넣으면 됩니다.
 
-```yaml
-CAFE_CLUB_ID: "12345678"
-CAFE_URL_NAME: "mycafe"
-CAFE_WRITERS: "홍길동"
-```
+- **club_id**: 카페 글 주소의 `clubid=12345678` 에서 확인
+- **url_name**: `https://cafe.naver.com/` 뒤에 오는 영문 주소
+- **writers**: 작성자 **닉네임** (여러 명이면 `["홍길동", "김철수"]`)
+- **pages** (선택): 확인할 페이지 수. 기본 `3` = 최신 150건, 최대 `10`
 
-- **CAFE_URL_NAME**: `https://cafe.naver.com/` 뒤에 오는 영문 주소
-- **CAFE_WRITERS**: 작성자 **닉네임** (쉼표로 여러 명)
-- **CAFE_PAGES** (선택): 확인할 페이지 수. 기본 `3` = 최신 150건, 최대 `10`
-
-### 카페 숫자 ID(CAFE_CLUB_ID) 찾는 법
+### 카페 숫자 ID(club_id) 찾는 법
 
 1. 카페의 게시글 하나를 엽니다.
 2. 주소창에 `clubid=12345678` 처럼 숫자가 보입니다. **그 숫자가 카페 ID** 입니다.
@@ -92,7 +92,38 @@ CAFE_WRITERS: "홍길동"
 
 이후로는 5분마다 자동으로 확인합니다.
 
-## 6. 더 촘촘하게 (선택): 외부 타이머로 실행시키기
+## 6. 알림 카드 꾸미기 (선택, 1분)
+
+같은 `config.json` 의 `notify` 부분만 고치면 됩니다.
+
+```json
+"notify": {
+  "mention_type": "everyone",
+  "include_keywords": [],
+  "exclude_keywords": [],
+  "embed_color": "#5EC6D8",
+  "show_preview": true,
+  "preview_length": 120
+}
+```
+
+| 값 | 설명 | 예 |
+| --- | --- | --- |
+| `mention_type` | `@everyone` 대신 다른 멘션 | `everyone` / `here` / `role:역할ID` / `none` |
+| `include_keywords` | 제목에 이 단어가 있어야 알림 | `["공지", "휴방"]` |
+| `exclude_keywords` | 제목에 이 단어가 있으면 알림 안 함 | `["잡담", "광고"]` |
+| `embed_color` | 임베드 왼쪽 색 | `"#5EC6D8"` |
+| `show_preview` | 본문 미리보기 넣기 | `true` / `false` |
+| `preview_length` | 미리보기 글자 수 | `120` |
+
+- **멘션 끄기**: `"mention_type": "none"` — 알림은 오지만 아무도 울리지 않습니다.
+- **역할 멘션**: 디스코드 개발자 모드를 켜고 서버 설정 → 역할 → **우클릭 → ID 복사** 후
+  `"mention_type": "role:123456789012345678"`
+
+> 워크플로(`cafe-bot.yml`)의 `env` 에 같은 이름의 값을 적으면 `config.json` 보다 우선합니다.
+> 예전에 워크플로에 값을 적어 두었다면 그대로 동작합니다.
+
+## 7. 더 촘촘하게 (선택): 외부 타이머로 실행시키기
 
 GitHub 무료 스케줄은 붐빌 때 몇 분~수십 분 늦을 수 있습니다.
 그게 싫다면 무료 크론 서비스로 `workflow_dispatch`를 대신 호출할 수 있습니다.
@@ -118,24 +149,42 @@ curl -X POST \
 
 ## 설정값 정리
 
-| 환경변수 | 필수 | 설명 |
-| --- | --- | --- |
-| `DISCORD_TOKEN` | ✅ | 디스코드 봇 토큰 (Secrets) |
-| `DISCORD_CHANNEL_ID` | ✅ | 알림 받을 채널 ID (Secrets) |
-| `CAFE_CLUB_ID` | ✅ | 카페 숫자 ID |
-| `CAFE_URL_NAME` | ✅ | 카페 영문 주소 |
-| `CAFE_WRITERS` | ✅ | 알림 받을 작성자 닉네임 (쉼표 구분) |
-| `CAFE_PAGES` | | 확인할 페이지 수 (기본 3) |
+| 설정 (config.json) | 환경변수 (덮어쓰기) | 필수 | 설명 |
+| --- | --- | --- | --- |
+| Secret | `DISCORD_TOKEN` | ✅ | 디스코드 봇 토큰 |
+| Secret | `DISCORD_CHANNEL_ID` | ✅ | 알림 받을 채널 ID (숫자) |
+| `cafe.club_id` | `CAFE_CLUB_ID` | ✅ | 카페 숫자 ID |
+| `cafe.url_name` | `CAFE_URL_NAME` | ✅ | 카페 영문 주소 |
+| `cafe.writers` | `CAFE_WRITERS` | ✅ | 알림 받을 작성자 닉네임 (쉼표 구분) |
+| `cafe.pages` | `CAFE_PAGES` | | 확인할 페이지 수 (기본 3) |
+| `notify.mention_type` | `MENTION_TYPE` | | everyone(기본) / here / role:역할ID / none |
+| `notify.include_keywords` | `INCLUDE_KEYWORDS` | | 제목 포함 키워드 (쉼표 구분) |
+| `notify.exclude_keywords` | `EXCLUDE_KEYWORDS` | | 제목 제외 키워드 (쉼표 구분) |
+| `notify.embed_color` | `EMBED_COLOR` | | 임베드 색 (기본 `#5EC6D8`) |
+| `notify.show_preview` | `SHOW_PREVIEW` | | 본문 미리보기 사용 (기본 true) |
+| `notify.preview_length` | `PREVIEW_LENGTH` | | 미리보기 글자 수 (기본 120) |
 
 ## 문제 해결
 
 ### 알림이 안 와요
 
 - **Actions** 탭에서 **cafe-bot** 실행 기록이 초록 체크인지 확인하세요.
-- `Skip notice` 만 있고 끝났다면 → `DISCORD_TOKEN` / `DISCORD_CHANNEL_ID` 중 하나가 비어 있습니다.
+- `안내` 단계만 있고 끝났다면 → `DISCORD_TOKEN` / `DISCORD_CHANNEL_ID` 중 하나가 비어 있습니다.
 - 로그에 `알림 대상 0건` 이면 그 사이 새 글이 없었던 것입니다.
+- 로그에 `키워드 조건에 맞지 않아 알림 생략` 이 보이면 `include_keywords` / `exclude_keywords` 때문입니다.
 - 작성자 닉네임이 실제 카페 닉네임과 **정확히 같아야** 합니다(띄어쓰기 포함).
 - 봇에게 `Send Messages`, `Embed Links`, `Mention @everyone` 권한과 **채널 접근 권한**이 있는지 확인하세요.
+
+### 카드에 본문 미리보기가 없어요
+
+- 회원만 볼 수 있는 글은 본문을 읽을 수 없어 제목·게시판·시간만 표시됩니다.
+- `"show_preview": false` 로 꺼 두었는지 확인하세요.
+
+### 멘션이 안 울려요
+
+- `mention_type` 이 `none` 인지 확인하세요.
+- 역할 멘션은 **역할 ID 숫자**가 맞아야 합니다. 서버 설정 → 역할 → ID 복사로 다시 확인하세요.
+- 봇이 그 역할을 멘션할 권한(`Mention @everyone, @here, and All Roles`)이 있는지 확인하세요.
 
 ### `HTTP 401` / `HTTP 403 (Missing Permissions)`
 
@@ -144,11 +193,11 @@ curl -X POST \
 
 ### 설정 전인데 워크플로가 계속 돌아요
 
-- 정상입니다. `CAFE_*` 값이 예시 그대로면 로그에 "설정이 아직 끝나지 않았습니다" 안내만 남기고 끝납니다.
+- 정상입니다. `config.json` 의 `cafe` 값이 비어 있거나 예시 그대로면 로그에 "설정이 아직 끝나지 않았습니다" 안내만 남기고 끝납니다.
 
 ### 5분마다가 아니라 10~20분마다 와요
 
-- GitHub Actions 무료 스케줄의 지연입니다. 위 6번(외부 타이머)을 참고하세요.
+- GitHub Actions 무료 스케줄의 지연입니다. 위 7번(외부 타이머)을 참고하세요.
 
 ### 저장소를 오래 안 건드리면 멈춰요
 

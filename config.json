@@ -1,0 +1,24 @@
+{
+  "cafe": {
+    "club_id": "",
+    "url_name": "",
+    "writers": [],
+    "pages": 3
+  },
+  "notify": {
+    "mention_type": "everyone",
+    "include_keywords": [],
+    "exclude_keywords": [],
+    "embed_color": "#5EC6D8",
+    "show_preview": true,
+    "preview_length": 120
+  },
+  "webhook": {
+    "username": "",
+    "avatar_url": ""
+  },
+  "chzzk": {
+    "channel_ids": [],
+    "mention_type": ""
+  }
+}

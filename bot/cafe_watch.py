@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """네이버 카페 특정 작성자의 새 글 -> 디스코드 '봇' 알림 (GitHub Actions용)
 
-디스코드 봇 토큰으로 보내기 때문에 메시지에 [ 링크 ↗ ] 버튼을 넣을 수 있습니다.
+디스코드 봇 토큰으로 보내기 때문에 메시지에 [ 원문 보기 ↗ ] 버튼을 넣을 수 있습니다.
 
-설정은 모두 환경변수로 받습니다 (.github/workflows/cafe-bot.yml 에서 지정).
+설정은 저장소 맨 위의 config.json 에서 하고, 환경변수(.github/workflows/cafe-bot.yml)에
+값을 적으면 그 값이 config.json 보다 우선합니다.
 
   DISCORD_TOKEN      : 디스코드 봇 토큰       (GitHub Secrets)
   DISCORD_CHANNEL_ID : 알림을 보낼 채널 ID    (GitHub Secrets)
@@ -11,47 +12,123 @@
   CAFE_URL_NAME      : 네이버 카페 영문 주소    (예: myclub)
   CAFE_WRITERS       : 알림 받을 작성자 닉네임들 (예: "닉네임1,닉네임2")
   CAFE_PAGES         : 확인할 페이지 수 (선택, 기본 3 / 1페이지 = 50건)
+  MENTION_TYPE       : everyone(기본) / here / role:역할ID / none
+  INCLUDE_KEYWORDS   : 제목에 이 단어가 있어야 알림 (쉼표 구분, 비우면 전체)
+  EXCLUDE_KEYWORDS   : 제목에 이 단어가 있으면 알림 안 함 (쉼표 구분)
+  EMBED_COLOR        : 임베드 색 (예: #5EC6D8)
 
 동작
 - 최신 1~3페이지(최대 150건)에서 지켜보는 작성자의 새 글을 찾아 알림을 보냅니다.
+- 알림 카드에는 게시판 이름, 작성 시간, 본문 미리보기, 썸네일이 들어갑니다.
+  (본문을 공개로 읽을 수 없는 카페는 제목만 보냅니다)
 - 이미 본 글은 state.json 에 기록해 두고 다시 알리지 않습니다.
 - 처음 실행할 때는 기존 글을 알림 없이 기록만 합니다(중복 알림 방지).
-- 알림에는 @everyone, 임베드, [ 링크 ↗ ] 원문 버튼이 들어갑니다.
+- 알림에는 선택한 멘션, 임베드, [ 원문 보기 ↗ ] 버튼이 들어갑니다.
 - python3 cafe_watch.py --test : 최근 5페이지에서 지난 글 하나를 [테스트] 표시로 전송합니다.
 """
+import html as html_lib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
-CLUB_ID = os.getenv("CAFE_CLUB_ID", "").strip()
-CAFE_NAME = os.getenv("CAFE_URL_NAME", "").strip()
-WRITERS = [w.strip().lower() for w in os.getenv("CAFE_WRITERS", "").split(",") if w.strip()]
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(HERE)
+
+
+def read_config():
+    """config.json 을 찾아 읽습니다. 없으면 빈 설정으로 시작합니다."""
+    paths = []
+    custom = os.getenv("CONFIG_FILE", "").strip()
+    if custom:
+        paths.append(custom if os.path.isabs(custom) else os.path.join(REPO_ROOT, custom))
+    paths += [os.path.join(HERE, "config.json"), os.path.join(REPO_ROOT, "config.json")]
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            print(f"config.json 을 읽지 못했습니다 ({path}): {e}")
+            continue
+        if isinstance(data, dict):
+            print(f"설정 파일: {path}")
+            return data
+    return {}
+
+
+CONFIG = read_config()
+
+
+def cfg(path, default=None):
+    """config.json 안의 값을 점(.)으로 구분한 경로로 꺼냅니다."""
+    node = CONFIG
+    for key in path.split("."):
+        if not isinstance(node, dict) or key not in node:
+            return default
+        node = node[key]
+    return default if node is None else node
+
+
+def setting(env_name, cfg_path, default=""):
+    """환경변수가 있으면 그 값, 없으면 config.json 값, 둘 다 없으면 기본값."""
+    raw = os.getenv(env_name)
+    if raw is not None and raw.strip():
+        return raw.strip()
+    value = cfg(cfg_path)
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(v).strip() for v in value if str(v).strip())
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return default if value is None else str(value).strip()
+
+
+def split_list(text):
+    return [x.strip() for x in (text or "").split(",") if x.strip()]
+
+
+def to_int(x):
+    try:
+        return int(x)
+    except Exception:
+        return 0
+
+
+CLUB_ID = setting("CAFE_CLUB_ID", "cafe.club_id")
+CAFE_NAME = setting("CAFE_URL_NAME", "cafe.url_name")
+WRITERS = [w.lower() for w in split_list(setting("CAFE_WRITERS", "cafe.writers"))]
 TOKEN = os.getenv("DISCORD_TOKEN", "").strip()
 CHANNEL_ID = os.getenv("DISCORD_CHANNEL_ID", "").strip()
+MENTION_TYPE = setting("MENTION_TYPE", "notify.mention_type", "everyone").lower()
+INCLUDE_KEYWORDS = [k.lower() for k in split_list(setting("INCLUDE_KEYWORDS", "notify.include_keywords"))]
+EXCLUDE_KEYWORDS = [k.lower() for k in split_list(setting("EXCLUDE_KEYWORDS", "notify.exclude_keywords"))]
+EMBED_COLOR = setting("EMBED_COLOR", "notify.embed_color", "#5EC6D8")
+SHOW_PREVIEW = setting("SHOW_PREVIEW", "notify.show_preview", "true").lower() not in ("0", "false", "no", "off")
+PREVIEW_LENGTH = max(40, min(to_int(setting("PREVIEW_LENGTH", "notify.preview_length", "120")) or 120, 400))
 
 API = "https://apis.naver.com/cafe-web/cafe2/ArticleListV2dot1.json"
-DISCORD_API = "https://discord.com/api/v10"
-DISCORD_UA = "DiscordBot (https://github.com/panda-lror7l/naver-cafe-discord-watch, 1.0)"
-STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
+ARTICLE_API = "https://apis.naver.com/cafe-web/cafe-articleapi/v2.1/cafes/{club}/articles/{article}?useCafeId=true&requestFrom=A"
+DISCORD_UA = "DiscordBot (https://github.com/panda-lror7l/naver-cafe-discord-watch, 1.1)"
+STATE_PATH = os.path.join(HERE, "state.json")
 UA = "Mozilla/5.0"
+KST = timezone(timedelta(hours=9))
+DEFAULT_COLOR = 0x5EC6D8
 HEARTBEAT_DAYS = 7  # 저장소 활동이 끊겨 스케줄이 꺼지지 않게 주 1회 기록
 PAGE_DELAY = 0.3    # 페이지 사이 대기(초)
 SEEN_LIMIT = 1000   # state.json 에 남겨 두는 최근 글 수 (3페이지보다 충분히 크게)
 
 
-def _pages():
-    try:
-        return max(1, min(int(os.getenv("CAFE_PAGES", "3")), 10))
-    except ValueError:
-        return 3
+def pages():
+    return max(1, min(to_int(setting("CAFE_PAGES", "cafe.pages", "3")) or 3, 10))
 
 
-PAGES = _pages()  # 확인할 페이지 수 (perPage=50 이 최대, 3페이지 = 최신 150건)
+PAGES = pages()  # 확인할 페이지 수 (perPage=50 이 최대, 3페이지 = 최신 150건)
 
 
 def config_problems():
@@ -89,10 +166,13 @@ def print_setup_help(problems):
     for p in problems:
         print(" -", p)
     print()
-    print(".github/workflows/cafe-bot.yml 의 env 부분을 고치면 됩니다.")
-    print("  CAFE_CLUB_ID: \"12345678\"              # 카페 숫자 ID")
-    print("  CAFE_URL_NAME: \"myclub\"               # 카페 주소 cafe.naver.com/myclub")
-    print("  CAFE_WRITERS: \"닉네임1,닉네임2\"          # 알림 받을 작성자")
+    print("저장소 맨 위의 config.json 을 고치면 됩니다.")
+    print('  "cafe": {')
+    print('    "club_id": "12345678",        // 카페 숫자 ID')
+    print('    "url_name": "myclub",         // 카페 주소 cafe.naver.com/myclub')
+    print('    "writers": ["닉네임1", "닉네임2"]  // 알림 받을 작성자')
+    print("  }")
+    print("(워크플로 env 에 같은 이름의 값을 적으면 config.json 보다 우선합니다)")
     print("그리고 Settings > Secrets and variables > Actions 에")
     print("  DISCORD_TOKEN, DISCORD_CHANNEL_ID 를 등록해 주세요.")
     print("자세한 방법은 bot/README.md 를 봐 주세요.")
@@ -157,6 +237,8 @@ def fetch_articles(per_page=50, page=1):
             "subject": a.get("subject") or "",
             "nickname": a.get("writerNickname") or a.get("nickname") or "",
             "writer_id": str(a.get("writerId") or a.get("memberKey") or ""),
+            "menu": html_lib.unescape(a.get("menuName") or ""),
+            "written": to_int(a.get("writeDateTimestamp")) or None,
             "image": a.get("representImage") or None,
             "url": f"https://cafe.naver.com/{CAFE_NAME}/{aid}",
         })
@@ -189,20 +271,101 @@ def fetch_pages(pages=PAGES):
     return out
 
 
-def to_int(x):
-    try:
-        return int(x)
-    except Exception:
-        return 0
-
-
 def watched(a):
     return a["nickname"].strip().lower() in WRITERS or a["writer_id"].strip().lower() in WRITERS
 
 
+def keyword_ok(subject):
+    """제목에 포함/제외 키워드를 적용합니다. 둘 다 비어 있으면 모두 통과."""
+    text = (subject or "").lower()
+    if INCLUDE_KEYWORDS and not any(k in text for k in INCLUDE_KEYWORDS):
+        return False
+    if EXCLUDE_KEYWORDS and any(k in text for k in EXCLUDE_KEYWORDS):
+        return False
+    return True
+
+
+def written_time(a):
+    ms = a.get("written")
+    if not ms:
+        return None
+    try:
+        return datetime.fromtimestamp(ms / 1000, KST)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def written_label(a):
+    dt = written_time(a)
+    return dt.strftime("%Y-%m-%d %H:%M") if dt else ""
+
+
+def html_to_text(body):
+    body = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.S | re.I)
+    body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
+    body = re.sub(r"</(p|div|li|h[1-6])>", "\n", body, flags=re.I)
+    body = re.sub(r"<[^>]+>", "", body)
+    body = html_lib.unescape(body).replace("\u200b", "").replace("\xa0", " ")
+    body = re.sub(r"[ \t]+", " ", body)
+    return " ".join(body.split())
+
+
+def fetch_preview(article_id):
+    """공개로 읽을 수 있는 글이면 본문 앞부분을, 아니면 빈 문자열을 돌려줍니다."""
+    if not SHOW_PREVIEW or not CLUB_ID.isdigit():
+        return ""
+    try:
+        raw = http(ARTICLE_API.format(club=CLUB_ID, article=article_id),
+                   headers={"Accept": "application/json", "Referer": "https://cafe.naver.com/"})
+        data = json.loads(raw.decode("utf-8"))
+        article = ((data.get("result") or {}).get("article") or {})
+        text = html_to_text(article.get("contentHtml") or "")
+    except Exception as e:
+        print(f"본문 미리보기 생략: {article_id} ({e})")
+        return ""
+    if len(text) > PREVIEW_LENGTH:
+        text = text[:PREVIEW_LENGTH].rstrip() + "…"
+    return text
+
+
+def clip(text, limit):
+    text = text or ""
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def mention_parts(mention_type=None):
+    """@everyone / @here / 역할 멘션 / 없음 을 (본문, allowed_mentions)로 만듭니다."""
+    kind = (mention_type or MENTION_TYPE or "everyone").strip().lower()
+    if kind in ("none", "off", "없음"):
+        return "", {"parse": []}
+    if kind == "here":
+        return "@here", {"parse": ["everyone"]}
+    if kind.startswith("role:"):
+        role_id = kind.split(":", 1)[1].strip().lstrip("<@&").rstrip(">")
+        if role_id.isdigit():
+            return f"<@&{role_id}>", {"parse": [], "roles": [role_id]}
+        print(f"MENTION_TYPE 의 역할 ID 가 숫자가 아니라 @everyone 으로 보냅니다: {mention_type!r}")
+        return "@everyone", {"parse": ["everyone"]}
+    return "@everyone", {"parse": ["everyone"]}
+
+
+def parse_color(value, default=DEFAULT_COLOR):
+    text = (value or "").strip()
+    if text.startswith("#"):
+        text = text[1:]
+    elif text.lower().startswith("0x"):
+        text = text[2:]
+    if len(text) == 3:
+        text = "".join(c * 2 for c in text)
+    try:
+        return int(text, 16) & 0xFFFFFF
+    except ValueError:
+        return default
+
+
 def send_discord(payload):
     """봇 API 로 채널에 메시지를 보냅니다. (HTTP 상태코드, 응답 본문)을 돌려줍니다."""
-    url = f"{DISCORD_API}/channels/{CHANNEL_ID}/messages"
+    url = f"https://discord.com/api/v10/channels/{CHANNEL_ID}/messages"
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
@@ -234,30 +397,49 @@ def send_discord(payload):
     raise RuntimeError(f"전송 실패: {last}")
 
 
-def embed(a):
-    """봇용 메시지. [ 링크 ↗ ] 버튼(components)까지 넣습니다."""
-    e = {
-        "title": f"{a['nickname'] or a['writer_id']}님의 새 글",
-        "description": a["subject"],
+def build_embed(a):
+    nick = a["nickname"] or a["writer_id"] or "작성자"
+    embed = {
+        "author": {"name": clip(f"{nick}님의 새 글", 256)},
+        "title": clip(a["subject"] or "(제목 없음)", 256),
         "url": a["url"],
-        "color": 0x5EC6D8,
-        "author": {"name": "네이버 카페"},
+        "color": parse_color(EMBED_COLOR),
+        "footer": {"text": "네이버 카페"},
     }
-    if a["image"]:
-        e["image"] = {"url": a["image"]}
-    return {
-        "content": "@everyone",
-        "allowed_mentions": {"parse": ["everyone"]},
-        "embeds": [e],
-        "components": [
-            {
-                "type": 1,
-                "components": [
-                    {"type": 2, "style": 5, "label": "링크 ↗", "url": a["url"]},
-                ],
-            }
-        ],
-    }
+    preview = fetch_preview(a["id"])
+    if preview:
+        embed["description"] = preview
+    fields = []
+    if a.get("menu"):
+        fields.append({"name": "게시판", "value": a["menu"][:100], "inline": True})
+    label = written_label(a)
+    if label:
+        fields.append({"name": "작성", "value": label, "inline": True})
+    if fields:
+        embed["fields"] = fields
+    written = written_time(a)
+    if written:
+        embed["timestamp"] = written.isoformat()
+    if a.get("image"):
+        embed["image"] = {"url": a["image"]}
+    return embed
+
+
+def embed(a):
+    """봇용 메시지. [ 원문 보기 ↗ ] 버튼(components)까지 넣습니다."""
+    content, allowed = mention_parts()
+    payload = {"embeds": [build_embed(a)], "allowed_mentions": allowed}
+    if content:
+        payload["content"] = content
+    payload["components"] = [
+        {
+            "type": 1,
+            "components": [
+                {"type": 2, "style": 5, "label": "원문 보기 ↗", "url": a["url"]},
+            ],
+        }
+    ]
+    return payload
 
 
 def run_test(problem):
@@ -284,9 +466,10 @@ def run_test(problem):
         status, _ = send_discord(payload)
         print(f"지난 글 알림 전송 완료 (HTTP {status}):", found["id"], found["subject"][:40])
     else:
+        content, allowed = mention_parts()
         status, _ = send_discord({
-            "content": "@everyone 카페 알림 테스트: 봇 연결이 정상입니다.",
-            "allowed_mentions": {"parse": ["everyone"]},
+            "content": f"{content} 카페 알림 테스트: 봇 연결이 정상입니다.".strip(),
+            "allowed_mentions": allowed,
         })
         print(f"테스트 메시지 전송 완료 (HTTP {status}) (5페이지 안에서 지난 글을 찾지 못함)")
     return 0
@@ -332,14 +515,17 @@ def main():
                   + ("  <- 지켜보는 작성자 (알림 생략)" if watched(a) else ""))
     skip_ids = {a["id"] for a in old}
 
-    to_notify = [a for a in new if watched(a) and a["id"] not in skip_ids]
+    filtered = [a for a in new if watched(a) and a["id"] not in skip_ids and not keyword_ok(a["subject"])]
+    for a in filtered:
+        print(f"키워드 조건에 맞지 않아 알림 생략: {a['id']} | {a['subject'][:40]}")
+    to_notify = [a for a in new if watched(a) and a["id"] not in skip_ids and keyword_ok(a["subject"])]
     if not first and to_notify and problem:
         print(problem)
         return 1
 
     done = []
     for a in new:
-        if first or not watched(a) or a["id"] in skip_ids:
+        if first or not watched(a) or a["id"] in skip_ids or not keyword_ok(a["subject"]):
             done.append(a["id"])
             continue
         try:
