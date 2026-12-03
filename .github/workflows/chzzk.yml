@@ -1,0 +1,63 @@
+name: chzzk
+
+# 치지직 생방송 알림: config.json 의 "chzzk.channel_ids" 에 채널 ID 를 넣으면 켜집니다.
+# DISCORD_WEBHOOK_URL 또는 DISCORD_TOKEN + DISCORD_CHANNEL_ID 중 하나만 있으면 됩니다.
+# (README: chzzk 섹션)
+
+on:
+  schedule:
+    # 5분마다 확인합니다. (GitHub 무료 플랜은 실제 실행이 몇 분 늦을 수 있습니다)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "테스트 메시지만 보내기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # chzzk_state.json 을 저장소에 커밋하기 위해 필요
+
+concurrency:
+  group: chzzk
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      # Settings > Secrets and variables > Actions 에 등록하는 값
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+      DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+    steps:
+      - name: 안내
+        if: env.DISCORD_WEBHOOK_URL == '' && (env.DISCORD_TOKEN == '' || env.DISCORD_CHANNEL_ID == '')
+        run: |
+          echo "디스코드 전송 설정이 없어 실행하지 않습니다."
+          echo "DISCORD_WEBHOOK_URL 또는 DISCORD_TOKEN + DISCORD_CHANNEL_ID 를 등록해 주세요."
+
+      - uses: actions/checkout@v4
+        if: env.DISCORD_WEBHOOK_URL != '' || (env.DISCORD_TOKEN != '' && env.DISCORD_CHANNEL_ID != '')
+
+      - name: 치지직 확인
+        if: env.DISCORD_WEBHOOK_URL != '' || (env.DISCORD_TOKEN != '' && env.DISCORD_CHANNEL_ID != '')
+        env:
+          # 지켜볼 채널은 config.json 의 chzzk.channel_ids 에 넣는 것이 가장 쉽습니다.
+          # 여기에 값을 적으면 config.json 보다 우선합니다. (예: "abc123...,def456...")
+          CHZZK_CHANNEL_IDS: ""
+          MENTION_TYPE: ""
+          EMBED_COLOR: ""
+        run: python3 chzzk_watch.py ${{ inputs.test && '--test' || '' }}
+
+      - name: 기록 저장
+        if: env.DISCORD_WEBHOOK_URL != '' || (env.DISCORD_TOKEN != '' && env.DISCORD_CHANNEL_ID != '')
+        run: |
+          if [ -n "$(git status --porcelain chzzk_state.json)" ]; then
+            git config user.name "cafe-bot"
+            git config user.email "cafe-bot@users.noreply.github.com"
+            git add chzzk_state.json
+            git commit -m "update chzzk state"
+            git push
+          fi
