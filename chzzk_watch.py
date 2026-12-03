@@ -11,7 +11,7 @@
   DISCORD_CHANNEL_ID  : 알림을 보낼 채널 ID
   CHZZK_CHANNEL_IDS   : 지켜볼 치지직 채널 ID (쉼표로 여러 명, 비우면 아무 것도 하지 않음)
   MENTION_TYPE        : everyone(기본) / here / role:역할ID / none
-  EMBED_COLOR         : 임베드 색 (예: #5EC6D8)
+  EMBED_COLOR         : 임베드 색 (예: #5EC6D8 또는 멤버 이름 tabi)
 
 동작
 - 채널마다 방송 상태를 확인하고, 새 방송이 시작되면 방송 제목·카테고리·시청자 수·썸네일·
@@ -30,6 +30,12 @@ import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+try:
+    import embed_colors  # 저장소 맨 위의 색 프리셋 (없으면 hex 코드만 읽습니다)
+except ImportError:
+    embed_colors = None
 
 
 def read_config():
@@ -239,17 +245,17 @@ def mention_parts(mention_type=None):
 
 
 def parse_color(value, default=DEFAULT_COLOR):
-    text = (value or "").strip()
-    if text.startswith("#"):
-        text = text[1:]
-    elif text.lower().startswith("0x"):
-        text = text[2:]
-    if len(text) == 3:
-        text = "".join(c * 2 for c in text)
-    try:
-        return int(text, 16) & 0xFFFFFF
-    except ValueError:
-        return default
+    """색 이름(예: tabi) 또는 hex 코드를 디스코드 색 숫자로 바꿉니다."""
+    if embed_colors is None:
+        text = str(value if value is not None else "").strip()
+        text = text[1:] if text.startswith("#") else text
+        text = text[2:] if text.lower().startswith("0x") else text
+        text = "".join(c * 2 for c in text) if len(text) == 3 else text
+        try:
+            return int(text, 16) & 0xFFFFFF
+        except ValueError:
+            return default
+    return embed_colors.parse_color(value, default)
 
 
 def send_bot(payload):

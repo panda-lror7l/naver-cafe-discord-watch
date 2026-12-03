@@ -14,7 +14,7 @@
   MENTION_TYPE        : everyone(기본) / here / role:역할ID / none
   INCLUDE_KEYWORDS    : 제목에 이 단어가 있어야 알림 (쉼표 구분, 비우면 전체)
   EXCLUDE_KEYWORDS    : 제목에 이 단어가 있으면 알림 안 함 (쉼표 구분)
-  EMBED_COLOR         : 임베드 색 (예: #5EC6D8)
+  EMBED_COLOR         : 임베드 색 (예: #5EC6D8 또는 멤버 이름 tabi)
   WEBHOOK_USERNAME    : 웹훅 봇 이름 (선택)
   WEBHOOK_AVATAR_URL  : 웹훅 봇 프로필 사진 주소 (선택)
 
@@ -40,6 +40,12 @@ from datetime import date, datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+try:
+    import embed_colors  # 저장소 맨 위의 색 프리셋 (없으면 hex 코드만 읽습니다)
+except ImportError:
+    embed_colors = None
 
 
 def read_config():
@@ -348,17 +354,17 @@ def mention_parts(mention_type=None):
 
 
 def parse_color(value, default=DEFAULT_COLOR):
-    text = (value or "").strip()
-    if text.startswith("#"):
-        text = text[1:]
-    elif text.lower().startswith("0x"):
-        text = text[2:]
-    if len(text) == 3:
-        text = "".join(c * 2 for c in text)
-    try:
-        return int(text, 16) & 0xFFFFFF
-    except ValueError:
-        return default
+    """색 이름(예: tabi) 또는 hex 코드를 디스코드 색 숫자로 바꿉니다."""
+    if embed_colors is None:
+        text = str(value if value is not None else "").strip()
+        text = text[1:] if text.startswith("#") else text
+        text = text[2:] if text.lower().startswith("0x") else text
+        text = "".join(c * 2 for c in text) if len(text) == 3 else text
+        try:
+            return int(text, 16) & 0xFFFFFF
+        except ValueError:
+            return default
+    return embed_colors.parse_color(value, default)
 
 
 def send_discord(payload):

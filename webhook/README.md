@@ -104,11 +104,13 @@
 | `mention_type` | `@everyone` 대신 다른 멘션 | `everyone` / `here` / `role:역할ID` / `none` |
 | `include_keywords` | 제목에 이 단어가 있어야 알림 | `["공지", "휴방"]` |
 | `exclude_keywords` | 제목에 이 단어가 있으면 알림 안 함 | `["잡담", "광고"]` |
-| `embed_color` | 임베드 왼쪽 색 | `"#5EC6D8"` |
+| `embed_color` | 임베드 왼쪽 색 — 멤버 이름 또는 hex | `"tabi"` · `"#5EC6D8"` |
 | `show_preview` | 본문 미리보기 넣기 | `true` / `false` |
 | `preview_length` | 미리보기 글자 수 | `120` |
 
 - **멘션 끄기**: `"mention_type": "none"` — 알림은 오지만 아무도 울리지 않습니다.
+- **멤버 색으로 한 줄**: `"embed_color": "tabi"` 처럼 멤버 이름을 넣으면 그 멤버 상징색으로 옵니다.
+  (`tabi` · `타비` · `아라하시 타비` · `#a9e5ff` 모두 같은 색 — 전체 표는 [저장소 README](../README.md))
 - **역할 멘션**: 디스코드 개발자 모드를 켜고 서버 설정 → 역할 → **우클릭 → ID 복사** 후
   `"mention_type": "role:123456789012345678"`
 - **웹훅 이름·프사 바꾸기** (선택):
@@ -161,7 +163,7 @@ curl -X POST \
 | `notify.mention_type` | `MENTION_TYPE` | | everyone(기본) / here / role:역할ID / none |
 | `notify.include_keywords` | `INCLUDE_KEYWORDS` | | 제목 포함 키워드 (쉼표 구분) |
 | `notify.exclude_keywords` | `EXCLUDE_KEYWORDS` | | 제목 제외 키워드 (쉼표 구분) |
-| `notify.embed_color` | `EMBED_COLOR` | | 임베드 색 (기본 `#5EC6D8`) |
+| `notify.embed_color` | `EMBED_COLOR` | | 임베드 색 — 멤버 이름(`tabi`) 또는 hex (기본 `#5EC6D8`) |
 | `notify.show_preview` | `SHOW_PREVIEW` | | 본문 미리보기 사용 (기본 true) |
 | `notify.preview_length` | `PREVIEW_LENGTH` | | 미리보기 글자 수 (기본 120) |
 | `webhook.username` | `WEBHOOK_USERNAME` | | 웹훅 봇 이름 |
