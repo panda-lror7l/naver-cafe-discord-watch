@@ -30,7 +30,7 @@ PRESETS = [
     {"id": "nana", "name": "하나코 나나", "aliases": ["나나", "Hanako Nana"], "color": "#ff8ca1"},
     {"id": "riko", "name": "유즈하 리코", "aliases": ["리코", "Yuzuha Riko"], "color": "#8fe1b0"},
     {"id": "toa", "name": "시즈키 토아", "aliases": ["토아", "Shizuki Toa"], "color": "#9347a1"},
-    {"id": "rang", "name": "코가네 랑", "aliases": ["랑", "Kogane Rang"], "color": "#ffc14b"},
+    {"id": "rang", "name": "코가네 랑", "aliases": ["랑", "Cogane Rang", "Kogane Rang"], "color": "#ffc14b"},
     {"id": "hiyori", "name": "하나요 히요리", "aliases": ["히요리", "Hanayo Hiyori"], "color": "#f4a5c2"},
     {"id": "mary", "name": "토키노 메리", "aliases": ["메리", "Tokino Mary"], "color": "#efd379"},
     {"id": "gangji", "name": "강지", "aliases": ["강지", "설립자", "Kang Ji"], "color": "#8182b8"},
